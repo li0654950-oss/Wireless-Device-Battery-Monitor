@@ -145,7 +145,27 @@ int InterfaceOf(const fs::path& sysPath) {
     catch (...) { return -1; }
 }
 
+// A composite USB device exposes one HID node per interface. Other
+// transports (including virtual Bluetooth HID) may share a common parent.
+fs::path ContainerOfHidDevice(const fs::path& device) {
+    const auto parent = device.parent_path();
+    const auto usb = parent.parent_path();
+    // For example, .../1-2/1-2:1.0/0003:046D:... belongs to 1-2.
+    if (device.filename().string().rfind("0003:", 0) == 0 &&
+        parent.filename().string().rfind(usb.filename().string() + ":", 0) == 0)
+        return usb;
+    return device;
+}
+
 }  // namespace
+
+std::wstring HidContainer(const std::wstring& path) {
+    const auto node = fs::path(WideToUtf8(path)).filename();
+    std::error_code ec;
+    const auto device = fs::canonical(fs::path("/sys/class/hidraw") / node / "device", ec);
+    // The device may have disappeared since enumeration.
+    return ec ? path : Utf8ToWide(ContainerOfHidDevice(device).string());
+}
 
 std::vector<HidColl> EnumHid() {
     std::vector<HidColl> out;

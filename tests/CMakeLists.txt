@@ -7,6 +7,10 @@ if(WB_BUILD_LINUX AND NOT WIN32)
     target_compile_options(linux_hid_test PRIVATE -Wall -Wno-missing-field-initializers)
     add_test(NAME linux_hid_test COMMAND linux_hid_test)
 
+    add_executable(mchose_g87_v2_test mchose_g87_v2_test.cpp)
+    target_link_libraries(mchose_g87_v2_test PRIVATE wb_headers wb_drivers)
+    add_test(NAME mchose_g87_v2_test COMMAND mchose_g87_v2_test)
+
     add_executable(json_output_test json_output_test.cpp)
     target_link_libraries(json_output_test PRIVATE wb_headers)
     add_test(NAME json_output_test COMMAND json_output_test)

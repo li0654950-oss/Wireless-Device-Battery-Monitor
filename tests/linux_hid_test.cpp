@@ -6,6 +6,14 @@
 #include <cstdio>
 
 int main() {
+    const fs::path usb = "/sys/devices/usb1/1-2";
+    assert(ContainerOfHidDevice(usb / "1-2:1.0/0003:046D:C534.0001") == usb);
+    assert(ContainerOfHidDevice(usb / "1-2:1.1/0003:046D:C534.0002") == usb);
+    const fs::path bt = "/sys/devices/virtual/misc/uhid/0005:046D:B012.0003";
+    assert(ContainerOfHidDevice(bt) == bt);
+    assert(HidContainer(L"/dev/hidraw-missing") == L"/dev/hidraw-missing");
+
+
     // Two application collections: a mouse with a 2-byte input report and a vendor collection
     // with a 7-byte feature report.
     const unsigned char descriptor[] = {

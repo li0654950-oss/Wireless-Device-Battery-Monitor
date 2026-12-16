@@ -86,13 +86,20 @@ namespace {
 struct Receiver {
     USHORT vid, pid;
 };
-const Receiver kReceivers[] = { { 0x3554, 0xFA09 }, { 0x3554, 0xFB40 }, { 0x41E4, 0x2001 }, { 0x41E4, 0x2004 }, { 0x05AC, 0x024F }, { 0x3554, 0xFA08 } };
+// G87 V2 (1K) receiver dump: interface 1, FF02:0002, 20-byte input/output.
+// The product string is generic, so let the model reply identify the keyboard.
+constexpr Receiver kG87V2Receiver{0x3837, 0x201B};
+const Receiver kReceivers[] = {
+    { 0x3554, 0xFA09 }, { 0x3554, 0xFB40 }, { 0x41E4, 0x2001 }, { 0x41E4, 0x2004 },
+    { 0x05AC, 0x024F }, { 0x3554, 0xFA08 }, kG87V2Receiver
+};
 
 // 05AC:024F is shared with the SONiX dongles (sonix.cpp), so only the MCHOSE layout is accepted there.
 bool IsAppleId(USHORT vid, USHORT pid) { return vid == 0x05AC && pid == 0x024F; }
 
 bool IsByCollection(const HidColl& c) {
-    if (!IsAppleId(c.vid, c.pid))
+    const bool g87 = c.vid == kG87V2Receiver.vid && c.pid == kG87V2Receiver.pid;
+    if (!IsAppleId(c.vid, c.pid) && !g87)
         return (c.page() == 0xFF02 || c.page() == 0xFF04) && c.usage() == 0x0002 && c.outLen() >= 20 && c.inLen() >= 20;
     return c.iface == 1 && c.page() == 0xFF02 && c.usage() == 0x0002 && c.inLen() == 20 && c.outLen() == 20;
 }
@@ -571,7 +578,7 @@ void PollAula(PollContext& ctx) {
             // M HUB names a 05AC:024F keyboard from its product string ("K87", "K99"), so ask for the
             // model code there whatever the name is.
             const wchar_t* model = generic || IsAppleId(vid, pid) ? IdentifyModel(d) : nullptr;
-            bool mchose = vid == 0x41E4 || IsAppleId(vid, pid) || model != nullptr;
+            bool mchose = vid == 0x41E4 || vid == 0x3837 || IsAppleId(vid, pid) || model != nullptr;
             std::vector<BYTE> r;
             tried = true;
             // Byte 2 alternates 00 / 01 on resends; M HUB sends 01, the AULA references 00.

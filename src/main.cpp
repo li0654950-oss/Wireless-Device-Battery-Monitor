@@ -543,8 +543,16 @@ void SaveOrder() {
     RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"DeviceOrder", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
+// The G87 V2 receiver reports charging even when its percentage is unreliable.
+// Keep that live state visible without reusing the last unplugged percentage.
+bool ChargingWithoutLevel(const DeviceStatus& s) {
+    return s.connected && !s.asleep && s.charging && !s.full && s.percent < 0 &&
+           s.key == L"aula:3837:201B";
+}
+
 bool IsEntryHidden(const TrayEntry& e) {
     if (IsHidden(e.st.key)) return true;
+    if (ChargingWithoutLevel(e.st)) return false;
     // An explicitly offline device is not just a stale battery reading.
     if (g_showDisconnectedDevices && !e.st.connected) return false;
     // A mouse sleeps between uses; its last level stays useful (PR #1422, opt-in).
@@ -556,7 +564,7 @@ bool ShouldDim(const DeviceStatus& s) {
     // An explicitly offline device keeps its dimmed "x", whatever the sleeping-device choice is.
     if (!s.connected) return true;
     // A sleeping device has no fresh reading: keep the last one, optionally at full brightness.
-    if (s.asleep && !g_dimSleeping) return false;
+    if (ChargingWithoutLevel(s) || (s.asleep && !g_dimSleeping)) return false;
     return s.percent < 0;
 }
 
@@ -921,6 +929,7 @@ bool IsStale(const TrayEntry& e) {
 }
 
 int DisplayBatteryPercent(const TrayEntry& e) {
+    if (ChargingWithoutLevel(e.st)) return -1;
     if (!e.st.connected) return e.st.showLastBatteryOffline ? e.lastPct : -1;
     return e.st.percent >= 0 ? e.st.percent : e.lastPct;
 }
@@ -934,6 +943,7 @@ std::wstring StatusText(const TrayEntry& e) {
         if (e.lastReadingTick) off += L", " + FreshnessText(e);
         return off;
     }
+    if (ChargingWithoutLevel(s)) return T(L"charging");
     std::wstring t;
     if (!s.levelText.empty() && s.percent >= 0) t = T(s.levelText);
     else if (s.percent >= 0) t = std::to_wstring(s.percent) + L"%";
@@ -1444,7 +1454,8 @@ void ApplyEntry(TrayEntry& e) {
     Accent accent = AccentFor(s);
     const int warn = device_prefs::WarnLevel(s.key);
     // A coarse level ("Full", "Medium") is drawn as its first letter, never as a made-up number.
-    const std::wstring label = s.connected && s.percent >= 0 ? coarse_level::IconLabel(T(s.levelText)) : std::wstring();
+    const std::wstring label = ChargingWithoutLevel(s) ? L"\u26A1" :
+                               s.connected && s.percent >= 0 ? coarse_level::IconLabel(T(s.levelText)) : std::wstring();
     std::wstring sig = L"w" + std::to_wstring(warn) + L"|" + std::to_wstring(shown) + label + (charging ? L"c" : L"") + (dim ? L"d" : L"") + (g_lightTaskbar ? L"l" : L"k") +
                        L"a" + std::to_wstring((int)accent) + (s.connected ? L"|on" : L"|off") +
                        (g_trayDeviceIcons ? L"|g" + std::to_wstring((int)s.kind) + (s.via == L"Bluetooth" ? L"b" : L"") : L"");
@@ -1526,6 +1537,8 @@ void UpdateWidget() {
         it.percent = DisplayBatteryPercent(*e);
         if (offline) {
             if (it.percent < 0) it.text = L"\u00D7";
+        } else if (ChargingWithoutLevel(e->st)) {
+            it.text = T(L"charging");
         } else if (e->st.percent >= 0) {
             // Never present a prediction as a live measurement for asleep, charging or full devices.
             if (g_runtimeWidget && g_recordHistory && !batteryOnly && !e->st.asleep &&
@@ -3671,7 +3684,8 @@ std::vector<DeviceStatus> PollWithRetry() {
     bool incomplete = first.empty();
     // The 0ACB driver keeps its entry visible during audio deferrals and schedules its own retries.
     for (const auto& s : first)
-        if (s.connected && !s.asleep && s.percent < 0 && s.levelText.empty() && !device_prefs::IsG435AcbDevice(s.key))
+        if (s.connected && !s.asleep && s.percent < 0 && s.levelText.empty() && !ChargingWithoutLevel(s) &&
+            !device_prefs::IsG435AcbDevice(s.key))
             incomplete = true;
     long known = g_lastCount.load();
     if (known > 0 && (long)first.size() < known) incomplete = true;
@@ -4033,7 +4047,8 @@ std::wstring ListAsText(const std::vector<DeviceStatus>& list) {
         WidgetItem it;
         it.kind = e->st.kind;
         it.percent = e->st.connected ? e->st.percent : -1;
-        if (e->st.percent >= 0) it.text = e->st.levelText;
+        if (ChargingWithoutLevel(e->st)) it.text = L"charging";
+        else if (e->st.percent >= 0) it.text = e->st.levelText;
         it.charging = e->st.connected && !e->st.asleep && e->st.charging;
         it.dim = ShouldDim(e->st);
         it.low = !it.charging && it.percent >= 0 && it.percent <= LOW_BATTERY;
@@ -4097,10 +4112,11 @@ int ListToConsole(bool dump, bool text = false) {
         else if (s.asleep) line += L"asleep";
         else if (!s.levelText.empty()) line += s.levelText;
         else if (s.percent >= 0) line += std::to_wstring(s.percent) + L"%";
+        else if (ChargingWithoutLevel(s)) line += L"charging";
         else line += L"unknown";
         if (!s.detail.empty()) line += L" (" + s.detail + L")";
         if (s.full || (s.charging && s.percent >= 100)) line += L", fully charged";
-        else if (s.charging) line += L", charging";
+        else if (s.charging && !ChargingWithoutLevel(s)) line += L", charging";
         if (!s.note.empty() && s.percent < 0) line += L", " + s.note;
         if (s.millivolts) line += L", " + std::to_wstring(s.millivolts) + L" mV";
         write(line + L"   (" + s.key + L")\n");
